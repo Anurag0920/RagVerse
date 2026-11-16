@@ -1,37 +1,66 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: 'RagVerseBrush';
+  src: url('/fonts/ragverse-brush.ttf') format('truetype');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'RagVerseBrushFallback';
+  src: url('/fonts/brush-script-fallback.ttf') format('truetype');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+.hero-heading-brush {
+  font-family: 'RagVerseBrush', 'RagVerseBrushFallback', 'Rage Italic', 'Brush Script MT', 'Mistral', cursive, sans-serif;
+  letter-spacing: normal;
+}
+
 @layer base {
   :root {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
+    color-scheme: light;
+    --background: #FFF9FA;
+    --foreground: #0f172a;
+    --primary: #FD1843;
+  }
+
+  html {
+    color-scheme: light;
+    background-color: #FFF9FA;
   }
 
   body {
-    background-color: #0b0f19;
-    color: #f1f5f9;
+    background-color: #FFF9FA;
+    color: #0f172a;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     min-height: 100vh;
     overflow-x: hidden;
+    color-scheme: light;
   }
 }
 
-/* Custom Scrollbar */
+/* Custom Scrollbar - Light Theme */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #111827;
+  background: #FFF9FA;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #374151;
+  background: #e2e8f0;
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #4b5563;
+  background: #cbd5e1;
 }
 
 /* Mobile & Low-End Android Optimizations */

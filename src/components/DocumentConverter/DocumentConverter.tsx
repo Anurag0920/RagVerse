@@ -1,772 +1,843 @@
 import React, { useState } from 'react';
 import {
-  FileCode,
   Upload,
   Download,
-  Copy,
   Check,
-  Eye,
-  FileDown,
-  BookOpen
+  BookOpen,
+  AlertCircle,
+  ArrowRight,
+  RefreshCw,
+  Table,
+  Bold,
+  Italic,
+  Code,
+  List,
+  Heading1,
+  Heading2,
+  FileText
 } from 'lucide-react';
 import mammoth from 'mammoth';
-import { PDFDocument } from 'pdf-lib';
+import * as XLSX from 'xlsx';
 import DOMPurify from 'dompurify';
+import { PDFDocument } from 'pdf-lib';
+import {
+  extractPdfContent,
+  convertPdfToDocx,
+  convertPdfToXlsx,
+  convertPdfToCsv,
+  convertPdfToPptx,
+  convertPdfToTxt,
+  convertPdfToHtml,
+  convertDocxToPdf,
+  convertSpreadsheetToPdf,
+  convertTextToPdf
+} from '../../utils/pdfConverter';
+import { ToolBackButton } from '../common/ToolBackButton';
 
-type DocMode = 'md-to-html' | 'html-to-md';
+type ConverterTab = 'file-converter' | 'editor';
 
-export const DocumentConverter: React.FC = () => {
-  const [docMode, setDocMode] = useState<DocMode>('md-to-html');
-  const [inputText, setInputText] = useState<string>(
-`# Welcome to RagVerse Document Converter
+type SourceFormat = 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'md' | 'html' | 'txt' | 'csv' | 'image';
+type TargetFormat = 'docx' | 'xlsx' | 'pptx' | 'pdf' | 'html' | 'md' | 'txt' | 'csv' | 'json';
 
-Transform documents instantly with **100% client-side privacy** and zero cloud server dependencies.
-
----
-
-## Key Capabilities
-- **Rich Markdown Engine**: Full support for tables, fenced code blocks, nested lists, and hyperlinks
-- **Multi-Language Typography**: Native Unicode, Hindi (हिन्दी / नमस्ते), symbols, and emojis 🚀
-- **Word Document (.docx)**: Extract clean semantic structure, headings, and lists
-- **High-DPI PDF Export**: Canvas-assisted page compilation free of WinAnsi font limitations
-- **Real-Time Analytics**: Live word counter, character tally, and estimated reading time
-
-> *"Simplicity is prerequisite for reliability."* — Edsger W. Dijkstra
-
-### Architectural Comparison
-| Module | Execution | Client-Side | Security |
-| :--- | :---: | :---: | ---: |
-| Document Converter | Local Web APIs | 100% | Zero Data Exfiltration |
-| High-DPI PDF Engine | HTML5 Canvas + pdf-lib | 100% | Sandboxed In-Memory |
-| Markdown Parser | Regex Pipeline | 100% | No External CDNs |
-
-### Code Implementation
-\`\`\`typescript
-interface RagVerseModule {
-  name: string;
-  isClientSideOnly: true;
-  securityScore: 100;
+interface FormatOption {
+  id: TargetFormat;
+  label: string;
+  ext: string;
+  mime: string;
 }
-\`\`\`
 
-### Step-by-Step Workflow
-1. Upload or paste Markdown / Word .docx / HTML text
-2. Inspect the live formatted output preview in real time
-3. Verify table alignments and code highlighting
-4. Export high-resolution formatted PDF with a single click
+const TARGET_FORMAT_MAP: Record<SourceFormat, FormatOption[]> = {
+  pdf: [
+    { id: 'docx', label: 'Word Document (.docx)', ext: '.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    { id: 'xlsx', label: 'Excel Workbook (.xlsx)', ext: '.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    { id: 'pptx', label: 'PowerPoint Presentation (.pptx)', ext: '.pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
+    { id: 'csv', label: 'Comma-Separated Values (.csv)', ext: '.csv', mime: 'text/csv' },
+    { id: 'html', label: 'HTML Web Page (.html)', ext: '.html', mime: 'text/html' },
+    { id: 'txt', label: 'Plain Text (.txt)', ext: '.txt', mime: 'text/plain' }
+  ],
+  docx: [
+    { id: 'pdf', label: 'PDF Document (.pdf)', ext: '.pdf', mime: 'application/pdf' },
+    { id: 'html', label: 'HTML Web Page (.html)', ext: '.html', mime: 'text/html' },
+    { id: 'md', label: 'Markdown (.md)', ext: '.md', mime: 'text/markdown' },
+    { id: 'txt', label: 'Plain Text (.txt)', ext: '.txt', mime: 'text/plain' }
+  ],
+  xlsx: [
+    { id: 'pdf', label: 'PDF Document (.pdf)', ext: '.pdf', mime: 'application/pdf' },
+    { id: 'csv', label: 'Comma-Separated Values (.csv)', ext: '.csv', mime: 'text/csv' },
+    { id: 'json', label: 'JSON Data (.json)', ext: '.json', mime: 'application/json' },
+    { id: 'html', label: 'HTML Table (.html)', ext: '.html', mime: 'text/html' }
+  ],
+  pptx: [
+    { id: 'pdf', label: 'PDF Document (.pdf)', ext: '.pdf', mime: 'application/pdf' },
+    { id: 'txt', label: 'Plain Text (.txt)', ext: '.txt', mime: 'text/plain' },
+    { id: 'html', label: 'HTML Slides (.html)', ext: '.html', mime: 'text/html' }
+  ],
+  md: [
+    { id: 'html', label: 'HTML Web Page (.html)', ext: '.html', mime: 'text/html' },
+    { id: 'pdf', label: 'PDF Document (.pdf)', ext: '.pdf', mime: 'application/pdf' },
+    { id: 'docx', label: 'Word Document (.docx)', ext: '.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    { id: 'txt', label: 'Plain Text (.txt)', ext: '.txt', mime: 'text/plain' }
+  ],
+  html: [
+    { id: 'md', label: 'Markdown (.md)', ext: '.md', mime: 'text/markdown' },
+    { id: 'pdf', label: 'PDF Document (.pdf)', ext: '.pdf', mime: 'application/pdf' },
+    { id: 'docx', label: 'Word Document (.docx)', ext: '.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    { id: 'txt', label: 'Plain Text (.txt)', ext: '.txt', mime: 'text/plain' }
+  ],
+  csv: [
+    { id: 'xlsx', label: 'Excel Workbook (.xlsx)', ext: '.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    { id: 'pdf', label: 'PDF Document (.pdf)', ext: '.pdf', mime: 'application/pdf' },
+    { id: 'json', label: 'JSON Data (.json)', ext: '.json', mime: 'application/json' },
+    { id: 'html', label: 'HTML Table (.html)', ext: '.html', mime: 'text/html' }
+  ],
+  txt: [
+    { id: 'pdf', label: 'PDF Document (.pdf)', ext: '.pdf', mime: 'application/pdf' },
+    { id: 'docx', label: 'Word Document (.docx)', ext: '.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    { id: 'html', label: 'HTML Web Page (.html)', ext: '.html', mime: 'text/html' }
+  ],
+  image: [
+    { id: 'pdf', label: 'PDF Document (.pdf)', ext: '.pdf', mime: 'application/pdf' }
+  ]
+};
 
-For more information, visit the [RagVerse Project](https://antigravity.google) repository.`
-  );
-  const [copied, setCopied] = useState<boolean>(false);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+export interface DocumentConverterProps {
+  onBack?: () => void;
+}
 
-  // --- ADVANCED CLIENT-SIDE MARKDOWN PARSER ---
-  const parseMarkdownToHtml = (md: string): string => {
-    // 1. Fenced Code Blocks: extract into placeholders first so inside characters are untouched
-    const codeBlocks: { lang: string; code: string }[] = [];
-    let processed = md.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-      const id = codeBlocks.length;
-      const escapedCode = code
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-      codeBlocks.push({ lang: lang || '', code: escapedCode });
-      return `%%%CODE_BLOCK_${id}%%%`;
-    });
+export const DocumentConverter: React.FC<DocumentConverterProps> = ({ onBack }) => {
+  const [activeTab, setActiveTab] = useState<ConverterTab>('file-converter');
 
-    const lines = processed.split('\n');
-    const result: string[] = [];
-    let i = 0;
+  // --- FILE CONVERTER STATE ---
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [sourceFormat, setSourceFormat] = useState<SourceFormat | null>(null);
+  const [targetFormat, setTargetFormat] = useState<TargetFormat>('docx');
+  const [isConverting, setIsConverting] = useState<boolean>(false);
+  const [conversionError, setConversionError] = useState<string | null>(null);
+  const [convertedResult, setConvertedResult] = useState<{
+    blob: Blob;
+    filename: string;
+    previewText?: string;
+    previewHtml?: string;
+    previewTable?: string[][];
+  } | null>(null);
 
-    while (i < lines.length) {
-      const line = lines[i];
+  // --- DOCUMENT / MARKDOWN EDITOR STATE ---
+  const [inputText, setInputText] = useState<string>('');
+  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
 
-      // Fenced Code Block Restoration
-      const codeMatch = line.trim().match(/^%%%CODE_BLOCK_(\d+)%%%$/);
-      if (codeMatch) {
-        const b = codeBlocks[parseInt(codeMatch[1], 10)];
-        result.push(
-          `<div class="my-4 rounded-xl overflow-hidden border border-slate-800 bg-slate-950 shadow-lg">` +
-          (b.lang ? `<div class="px-4 py-1.5 bg-slate-900 border-b border-slate-800 text-[10px] font-mono uppercase text-indigo-400 font-semibold tracking-wider">${b.lang}</div>` : '') +
-          `<pre class="p-4 text-xs font-mono text-pink-300 overflow-x-auto leading-relaxed"><code>${b.code}</code></pre>` +
-          `</div>`
-        );
-        i++;
-        continue;
-      }
+  // Detect file extension and assign source format
+  const handleFileSelect = (file: File) => {
+    setSelectedFile(file);
+    setConversionError(null);
+    setConvertedResult(null);
 
-      // Horizontal Rule: ---, ***, ___
-      if (/^(?:[-*_]\s*){3,}$/.test(line.trim())) {
-        result.push('<hr class="my-6 border-slate-800" />');
-        i++;
-        continue;
-      }
+    const name = file.name.toLowerCase();
+    let fmt: SourceFormat = 'pdf';
 
-      // Markdown Table: detects | col | col | followed by | --- | --- |
-      if (line.trim().startsWith('|') && i + 1 < lines.length && lines[i + 1].trim().startsWith('|') && lines[i + 1].includes('---')) {
-        const headerLine = line.trim();
-        const alignLine = lines[i + 1].trim();
-        const headers = headerLine.slice(headerLine.startsWith('|') ? 1 : 0, headerLine.endsWith('|') ? -1 : undefined).split('|').map(s => s.trim());
-        const aligns = alignLine.slice(alignLine.startsWith('|') ? 1 : 0, alignLine.endsWith('|') ? -1 : undefined).split('|').map(s => {
-          const t = s.trim();
-          if (t.startsWith(':') && t.endsWith(':')) return 'center';
-          if (t.endsWith(':')) return 'right';
-          return 'left';
-        });
-
-        let tableHtml = '<div class="overflow-x-auto my-4 rounded-xl border border-slate-800 shadow-md"><table class="w-full text-xs text-left border-collapse"><thead class="bg-slate-950 text-indigo-300 font-semibold uppercase tracking-wider border-b border-slate-800"><tr>';
-        headers.forEach((h, hIdx) => {
-          const align = aligns[hIdx] || 'left';
-          tableHtml += `<th class="p-3 text-${align}">${formatInline(h)}</th>`;
-        });
-        tableHtml += '</tr></thead><tbody class="divide-y divide-slate-800/80 bg-slate-900/40">';
-
-        i += 2;
-        while (i < lines.length && lines[i].trim().startsWith('|')) {
-          const rowLine = lines[i].trim();
-          const cells = rowLine.slice(rowLine.startsWith('|') ? 1 : 0, rowLine.endsWith('|') ? -1 : undefined).split('|').map(s => s.trim());
-          tableHtml += '<tr class="hover:bg-slate-800/30 transition-colors">';
-          headers.forEach((_, cIdx) => {
-            const align = aligns[cIdx] || 'left';
-            const cellContent = cells[cIdx] !== undefined ? cells[cIdx] : '';
-            tableHtml += `<td class="p-3 text-${align} text-slate-300">${formatInline(cellContent)}</td>`;
-          });
-          tableHtml += '</tr>';
-          i++;
-        }
-        tableHtml += '</tbody></table></div>';
-        result.push(tableHtml);
-        continue;
-      }
-
-      // Headings
-      if (/^#\s+/.test(line)) {
-        result.push(`<h1 class="text-2xl font-black text-white mt-5 mb-3 pb-2 border-b border-slate-800">${formatInline(line.replace(/^#\s+/, ''))}</h1>`);
-        i++;
-        continue;
-      }
-      if (/^##\s+/.test(line)) {
-        result.push(`<h2 class="text-xl font-bold text-white mt-5 mb-2">${formatInline(line.replace(/^##\s+/, ''))}</h2>`);
-        i++;
-        continue;
-      }
-      if (/^###\s+/.test(line)) {
-        result.push(`<h3 class="text-lg font-bold text-indigo-400 mt-4 mb-2">${formatInline(line.replace(/^###\s+/, ''))}</h3>`);
-        i++;
-        continue;
-      }
-      if (/^####\s+/.test(line)) {
-        result.push(`<h4 class="text-base font-semibold text-indigo-300 mt-3 mb-1">${formatInline(line.replace(/^####\s+/, ''))}</h4>`);
-        i++;
-        continue;
-      }
-
-      // Blockquotes
-      if (/^>\s+/.test(line)) {
-        const bqContent: string[] = [line.replace(/^>\s+/, '')];
-        i++;
-        while (i < lines.length && /^>\s+/.test(lines[i])) {
-          bqContent.push(lines[i].replace(/^>\s+/, ''));
-          i++;
-        }
-        result.push(`<blockquote class="border-l-4 border-indigo-500 pl-4 py-2 my-3 italic text-slate-300 bg-slate-900/40 rounded-r">${formatInline(bqContent.join('<br/>'))}</blockquote>`);
-        continue;
-      }
-
-      // Lists: Ordered or Unordered with nested levels
-      const ulMatch = line.match(/^(\s*)([-*+])\s+(.*)$/);
-      const olMatch = line.match(/^(\s*)(\d+)\.\s+(.*)$/);
-      if (ulMatch || olMatch) {
-        const isOl = !!olMatch;
-        const listTag = isOl ? 'ol' : 'ul';
-        let listHtml = `<${listTag} class="${isOl ? 'list-decimal' : 'list-disc'} space-y-1.5 my-2 text-slate-300 pl-5">`;
-
-        while (i < lines.length) {
-          const curUl = lines[i].match(/^(\s*)([-*+])\s+(.*)$/);
-          const curOl = lines[i].match(/^(\s*)(\d+)\.\s+(.*)$/);
-          if (isOl && !curOl) break;
-          if (!isOl && !curUl) break;
-
-          const m = isOl ? curOl! : curUl!;
-          const indentLevel = Math.floor(m[1].length / 2);
-          const content = formatInline(m[3]);
-
-          if (indentLevel > 0) {
-            listHtml += `<li class="ml-${indentLevel * 4} opacity-90">${content}</li>`;
-          } else {
-            listHtml += `<li>${content}</li>`;
-          }
-          i++;
-        }
-        listHtml += `</${listTag}>`;
-        result.push(listHtml);
-        continue;
-      }
-
-      // Blank line
-      if (line.trim() === '') {
-        i++;
-        continue;
-      }
-
-      // Regular Paragraph
-      result.push(`<p class="my-2 leading-relaxed text-slate-300">${formatInline(line)}</p>`);
-      i++;
+    if (name.endsWith('.pdf')) fmt = 'pdf';
+    else if (name.endsWith('.docx')) fmt = 'docx';
+    else if (name.endsWith('.doc')) {
+      // Legacy binary DOC
+      setConversionError('Legacy binary .doc format requires conversion to modern .docx. Please re-save as .docx or use a plain text format.');
+      fmt = 'docx';
     }
+    else if (name.endsWith('.xlsx')) fmt = 'xlsx';
+    else if (name.endsWith('.xls')) {
+      // Legacy XLS can be read by SheetJS
+      fmt = 'xlsx';
+    }
+    else if (name.endsWith('.pptx') || name.endsWith('.ppt')) fmt = 'pptx';
+    else if (name.endsWith('.md')) fmt = 'md';
+    else if (name.endsWith('.html') || name.endsWith('.htm')) fmt = 'html';
+    else if (name.endsWith('.csv')) fmt = 'csv';
+    else if (name.endsWith('.txt')) fmt = 'txt';
+    else if (name.match(/\.(png|jpe?g|webp|bmp)$/)) fmt = 'image';
 
-    return result.join('\n');
-  };
+    setSourceFormat(fmt);
 
-  const formatInline = (text: string): string => {
-    return text
-      // Images: ![alt](url)
-      .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1" class="max-w-full rounded-xl my-3 shadow-md border border-slate-800" />')
-      // Hyperlinks: [text](url)
-      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-indigo-400 hover:text-indigo-300 underline font-medium">$1</a>')
-      // Bold Italic: ***text***
-      .replace(/\*\*\*(.*?)\*\*\*/g, '<strong><em>$1</em></strong>')
-      // Bold: **text**
-      .replace(/\*\*(.*?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>')
-      // Italic: *text*
-      .replace(/\*(.*?)\*/g, '<em class="text-slate-200">$1</em>')
-      // Strikethrough: ~~text~~
-      .replace(/~~(.*?)~~/g, '<del class="line-through text-slate-400">$1</del>')
-      // Inline code: `code`
-      .replace(/`([^`]+)`/g, '<code class="bg-slate-800 text-pink-400 px-1.5 py-0.5 rounded text-xs font-mono">$1</code>');
-  };
-
-  // --- REVERSE HTML TO MARKDOWN PARSER ---
-  const parseHtmlToMarkdown = (html: string): string => {
-    let md = html;
-
-    // Fenced Code blocks
-    md = md.replace(/<pre[^>]*><code(?: class="language-([a-zA-Z0-9_-]*)")?[^>]*>([\s\S]*?)<\/code><\/pre>/gi, (_, lang, code) => {
-      const unescaped = code
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"');
-      return `\n\`\`\`${lang || ''}\n${unescaped.trim()}\n\`\`\`\n\n`;
-    });
-
-    // Tables
-    md = md.replace(/<table[^>]*>([\s\S]*?)<\/table>/gi, (_, tableBody) => {
-      const rows: string[] = [];
-      const trMatches = tableBody.match(/<tr[^>]*>([\s\S]*?)<\/tr>/gi) || [];
-      let isHeader = true;
-
-      for (const tr of trMatches) {
-        const cellMatches = tr.match(/<(?:th|td)[^>]*>([\s\S]*?)<\/(?:th|td)>/gi) || [];
-        const cells = cellMatches.map((c: string) => c.replace(/<[^>]+>/g, '').trim());
-        if (cells.length > 0) {
-          rows.push('| ' + cells.join(' | ') + ' |');
-          if (isHeader) {
-            rows.push('| ' + Array(cells.length).fill('---').join(' | ') + ' |');
-            isHeader = false;
-          }
-        }
-      }
-      return '\n\n' + rows.join('\n') + '\n\n';
-    });
-
-    // Images & Links
-    md = md.replace(/<img[^>]+src=["']([^"']+)["'][^>]*alt=["']([^"']*)["'][^>]*>/gi, '![$2]($1)');
-    md = md.replace(/<img[^>]+alt=["']([^"']*)["'][^>]*src=["']([^"']+)["'][^>]*>/gi, '![$1]($2)');
-    md = md.replace(/<img[^>]+src=["']([^"']+)["'][^>]*>/gi, '![]($1)');
-    md = md.replace(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)');
-
-    // Dividers
-    md = md.replace(/<hr[^>]*>/gi, '\n---\n\n');
-
-    // Headings
-    md = md.replace(/<h1[^>]*>(.*?)<\/h1>/gi, '# $1\n\n');
-    md = md.replace(/<h2[^>]*>(.*?)<\/h2>/gi, '## $1\n\n');
-    md = md.replace(/<h3[^>]*>(.*?)<\/h3>/gi, '### $1\n\n');
-    md = md.replace(/<h4[^>]*>(.*?)<\/h4>/gi, '#### $1\n\n');
-
-    // Inline Styles
-    md = md.replace(/<strong[^>]*>(.*?)<\/strong>/gi, '**$1**');
-    md = md.replace(/<b[^>]*>(.*?)<\/b>/gi, '**$1**');
-    md = md.replace(/<em[^>]*>(.*?)<\/em>/gi, '*$1*');
-    md = md.replace(/<i[^>]*>(.*?)<\/i>/gi, '*$1*');
-    md = md.replace(/<del[^>]*>(.*?)<\/del>/gi, '~~$1~~');
-    md = md.replace(/<code[^>]*>(.*?)<\/code>/gi, '`$1`');
-    md = md.replace(/<blockquote[^>]*>(.*?)<\/blockquote>/gi, '> $1\n\n');
-
-    // Lists
-    md = md.replace(/<li[^>]*>(.*?)<\/li>/gi, '- $1\n');
-    md = md.replace(/<br\s*\/?>/gi, '\n');
-    md = md.replace(/<p[^>]*>(.*?)<\/p>/gi, '$1\n\n');
-
-    // Strip remaining tags & normalize newlines
-    md = md.replace(/<[^>]+>/g, '');
-    md = md.replace(/\n{3,}/g, '\n\n');
-
-    return md.trim();
-  };
-
-  // High-DPI Unicode & Hindi safe PDF Generation
-  // Renders document pages through HTML5 Canvas typography to support Devanagari ligatures, emojis, and all Unicode scripts without WinAnsi encoding crashes.
-  const exportToPdf = async () => {
-    setIsProcessing(true);
-    try {
-      const pdfDoc = await PDFDocument.create();
-
-      const pageWidth = 1200;
-      const pageHeight = 1697; // A4 standard ratio
-      const margin = 80;
-      const contentWidth = pageWidth - margin * 2;
-
-      let currentPageCanvas = document.createElement('canvas');
-      currentPageCanvas.width = pageWidth;
-      currentPageCanvas.height = pageHeight;
-      let ctx = currentPageCanvas.getContext('2d')!;
-
-      const initPage = (context: CanvasRenderingContext2D) => {
-        context.fillStyle = '#ffffff';
-        context.fillRect(0, 0, pageWidth, pageHeight);
-        context.textBaseline = 'top';
-      };
-
-      initPage(ctx);
-      let y = margin;
-
-      const pageCanvases: HTMLCanvasElement[] = [];
-
-      const flushPage = () => {
-        pageCanvases.push(currentPageCanvas);
-        currentPageCanvas = document.createElement('canvas');
-        currentPageCanvas.width = pageWidth;
-        currentPageCanvas.height = pageHeight;
-        ctx = currentPageCanvas.getContext('2d')!;
-        initPage(ctx);
-        y = margin;
-      };
-
-      const wrapAndDrawText = (
-        text: string,
-        fontStr: string,
-        color: string,
-        lineHeight: number,
-        indent: number = 0
-      ) => {
-        ctx.font = fontStr;
-        ctx.fillStyle = color;
-
-        const words = text.split(' ');
-        let currentLine = '';
-        const maxLineWidth = contentWidth - indent;
-
-        for (let i = 0; i < words.length; i++) {
-          const word = words[i];
-          const testLine = currentLine ? `${currentLine} ${word}` : word;
-          const metrics = ctx.measureText(testLine);
-
-          if (metrics.width > maxLineWidth && i > 0) {
-            if (y + lineHeight > pageHeight - margin) {
-              flushPage();
-              ctx.font = fontStr;
-              ctx.fillStyle = color;
-            }
-            ctx.fillText(currentLine, margin + indent, y);
-            y += lineHeight;
-            currentLine = word;
-          } else {
-            currentLine = testLine;
-          }
-        }
-
-        if (currentLine) {
-          if (y + lineHeight > pageHeight - margin) {
-            flushPage();
-            ctx.font = fontStr;
-            ctx.fillStyle = color;
-          }
-          ctx.fillText(currentLine, margin + indent, y);
-          y += lineHeight;
-        }
-      };
-
-      const fontSans = 'system-ui, "Noto Sans Devanagari", "Segoe UI", Roboto, "Mangal", sans-serif';
-      const fontMono = '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace';
-      const lines = inputText.split('\n');
-
-      let inCodeBlock = false;
-      let codeBuffer: string[] = [];
-
-      for (let idx = 0; idx < lines.length; idx++) {
-        const line = lines[idx].trimEnd();
-
-        // Code block toggle
-        if (line.startsWith('```')) {
-          if (!inCodeBlock) {
-            inCodeBlock = true;
-            codeBuffer = [];
-          } else {
-            inCodeBlock = false;
-            // Draw code block
-            const blockHeight = codeBuffer.length * 20 + 24;
-            if (y + blockHeight > pageHeight - margin) flushPage();
-
-            ctx.fillStyle = '#0f172a';
-            ctx.fillRect(margin, y, contentWidth, blockHeight);
-            ctx.strokeStyle = '#1e293b';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(margin, y, contentWidth, blockHeight);
-
-            let codeY = y + 12;
-            ctx.font = `13px ${fontMono}`;
-            ctx.fillStyle = '#f472b6';
-            codeBuffer.forEach((cLine) => {
-              ctx.fillText(cLine, margin + 14, codeY);
-              codeY += 20;
-            });
-
-            y += blockHeight + 14;
-          }
-          continue;
-        }
-
-        if (inCodeBlock) {
-          codeBuffer.push(line);
-          continue;
-        }
-
-        // Horizontal Rule
-        if (/^(?:[-*_]\s*){3,}$/.test(line.trim())) {
-          y += 10;
-          if (y + 20 > pageHeight - margin) flushPage();
-          ctx.strokeStyle = '#e2e8f0';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(margin, y);
-          ctx.lineTo(pageWidth - margin, y);
-          ctx.stroke();
-          y += 16;
-          continue;
-        }
-
-        // Headings
-        if (line.startsWith('# ')) {
-          y += 10;
-          wrapAndDrawText(line.replace(/^#\s+/, ''), `bold 32px ${fontSans}`, '#1e1b4b', 44);
-          y += 6;
-          ctx.strokeStyle = '#e2e8f0';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(margin, y);
-          ctx.lineTo(pageWidth - margin, y);
-          ctx.stroke();
-          y += 14;
-        } else if (line.startsWith('## ')) {
-          y += 12;
-          wrapAndDrawText(line.replace(/^##\s+/, ''), `bold 24px ${fontSans}`, '#312e81', 34);
-          y += 6;
-        } else if (line.startsWith('### ')) {
-          y += 8;
-          wrapAndDrawText(line.replace(/^###\s+/, ''), `bold 18px ${fontSans}`, '#4338ca', 28);
-          y += 6;
-        } else if (line.startsWith('#### ')) {
-          y += 6;
-          wrapAndDrawText(line.replace(/^####\s+/, ''), `bold 16px ${fontSans}`, '#4f46e5', 24);
-          y += 4;
-        } else if (line.startsWith('> ')) {
-          // Blockquote
-          const quoteText = line.replace(/^>\s+/, '').replace(/[*_]/g, '');
-          const startY = y;
-          wrapAndDrawText(quoteText, `italic 16px ${fontSans}`, '#475569', 24, 24);
-          ctx.fillStyle = '#6366f1';
-          ctx.fillRect(margin + 4, startY, 4, Math.max(24, y - startY));
-          y += 8;
-        } else if (/^\s*[-*+]\s+/.test(line)) {
-          // Bullet list with indentation
-          const indentSpaces = line.search(/\S/);
-          const indentPx = Math.floor(indentSpaces / 2) * 16 + 12;
-          const bulletText = line.trim().replace(/^[-*+]\s+/, '').replace(/\*\*(.*?)\*\*/g, '$1');
-          wrapAndDrawText(`•  ${bulletText}`, `16px ${fontSans}`, '#334155', 24, indentPx);
-        } else if (/^\s*\d+\.\s+/.test(line)) {
-          // Numbered list
-          const numMatch = line.trim().match(/^(\d+\.)\s+(.*)$/);
-          if (numMatch) {
-            wrapAndDrawText(`${numMatch[1]}  ${numMatch[2]}`, `16px ${fontSans}`, '#334155', 24, 12);
-          }
-        } else if (line.startsWith('|')) {
-          // Markdown Table Row
-          const cells = line.split('|').filter(c => c.trim().length > 0);
-          if (cells.length > 0 && !cells[0].includes('---')) {
-            const colWidth = contentWidth / cells.length;
-            if (y + 32 > pageHeight - margin) flushPage();
-
-            // Draw row background
-            ctx.fillStyle = '#f8fafc';
-            ctx.fillRect(margin, y, contentWidth, 30);
-            ctx.strokeStyle = '#cbd5e1';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(margin, y, contentWidth, 30);
-
-            cells.forEach((cell, cIdx) => {
-              ctx.font = `500 13px ${fontSans}`;
-              ctx.fillStyle = '#1e293b';
-              ctx.fillText(cell.trim(), margin + cIdx * colWidth + 8, y + 8);
-            });
-            y += 30;
-          }
-        } else if (line.trim() === '') {
-          y += 12;
-        } else {
-          // Regular paragraph: strip markdown symbols for clean canvas typography
-          const cleanText = line
-            .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-            .replace(/\*\*(.*?)\*\*/g, '$1')
-            .replace(/\*(.*?)\*/g, '$1')
-            .replace(/~~(.*?)~~/g, '$1')
-            .replace(/`([^`]+)`/g, '$1');
-          wrapAndDrawText(cleanText, `16px ${fontSans}`, '#334155', 24);
-        }
-      }
-
-      // Add final page
-      pageCanvases.push(currentPageCanvas);
-
-      // Embed each canvas page into PDF document
-      for (const pCanvas of pageCanvases) {
-        const pngBlob = await new Promise<Blob>((resolve) => pCanvas.toBlob((b) => resolve(b!), 'image/png'));
-        const pngBytes = await pngBlob.arrayBuffer();
-        const embeddedImg = await pdfDoc.embedPng(pngBytes);
-        const pdfPage = pdfDoc.addPage([595, 842]);
-        pdfPage.drawImage(embeddedImg, {
-          x: 0,
-          y: 0,
-          width: 595,
-          height: 842,
-        });
-      }
-
-      const pdfBytes = await pdfDoc.save();
-      const blob = new Blob([pdfBytes as any], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'ragverse-document.pdf';
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (e: any) {
-      console.error(e);
-      alert(`Error creating PDF: ${e.message || 'Unknown error'}`);
-    } finally {
-      setIsProcessing(false);
+    // Default target format for this source
+    const options = TARGET_FORMAT_MAP[fmt] || [];
+    if (options.length > 0) {
+      setTargetFormat(options[0].id);
     }
   };
 
-  const handleDocxUpload = async (file: File) => {
-    setIsProcessing(true);
-    try {
-      const arrayBuffer = await file.arrayBuffer();
-      const result = await mammoth.convertToHtml({ arrayBuffer });
-      const html = result.value;
-      if (docMode === 'html-to-md') {
-        setInputText(parseHtmlToMarkdown(html));
-      } else {
-        setInputText(html);
-      }
-    } catch (err) {
-      console.error(err);
-      alert('Could not parse Word .docx file.');
-    } finally {
-      setIsProcessing(false);
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      handleFileSelect(e.dataTransfer.files[0]);
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // Convert Image to PDF
+  const convertImageToPdf = async (file: File): Promise<Blob> => {
+    const pdfDoc = await PDFDocument.create();
+    const arrayBuffer = await file.arrayBuffer();
+    let embeddedImg;
 
-    if (file.name.endsWith('.docx')) {
-      handleDocxUpload(file);
+    if (file.type === 'image/jpeg' || file.name.toLowerCase().endsWith('.jpg') || file.name.toLowerCase().endsWith('.jpeg')) {
+      embeddedImg = await pdfDoc.embedJpg(arrayBuffer);
     } else {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setInputText(event.target.result as string);
+      // PNG fallback
+      embeddedImg = await pdfDoc.embedPng(arrayBuffer);
+    }
+
+    const { width, height } = embeddedImg.scale(1);
+    const page = pdfDoc.addPage([width, height]);
+    page.drawImage(embeddedImg, {
+      x: 0,
+      y: 0,
+      width,
+      height,
+    });
+
+    const pdfBytes = await pdfDoc.save();
+    return new Blob([pdfBytes as any], { type: 'application/pdf' });
+  };
+
+  // Execute conversion
+  const executeConversion = async () => {
+    if (!selectedFile || !sourceFormat) return;
+    setIsConverting(true);
+    setConversionError(null);
+    setConvertedResult(null);
+
+    try {
+      const baseName = selectedFile.name.replace(/\.[^/.]+$/, '');
+
+      // 1. IMAGE TO PDF
+      if (sourceFormat === 'image') {
+        const outBlob = await convertImageToPdf(selectedFile);
+        setConvertedResult({
+          blob: outBlob,
+          filename: `${baseName}.pdf`,
+          previewText: `Image converted to single-page PDF document (${selectedFile.name}).`,
+        });
+        setIsConverting(false);
+        return;
+      }
+
+      // 2. PDF SOURCE CONVERSIONS
+      if (sourceFormat === 'pdf') {
+        const extraction = await extractPdfContent(selectedFile);
+
+        if (extraction.isScanned) {
+          setConversionError(
+            'Scanned PDF detected. This document contains raster images without extractable text. OCR is required to convert scanned PDFs, which is not available in offline client-side mode.'
+          );
+          setIsConverting(false);
+          return;
         }
-      };
-      reader.readAsText(file);
+
+        let outBlob: Blob;
+        let outName = `${baseName}.${targetFormat}`;
+        let previewText = extraction.fullText.substring(0, 800);
+        let previewTable: string[][] | undefined = extraction.allTables[0];
+
+        switch (targetFormat) {
+          case 'docx':
+            outBlob = await convertPdfToDocx(extraction);
+            break;
+          case 'xlsx':
+            outBlob = await convertPdfToXlsx(extraction);
+            break;
+          case 'csv':
+            outBlob = await convertPdfToCsv(extraction);
+            break;
+          case 'pptx':
+            outBlob = await convertPdfToPptx(extraction);
+            break;
+          case 'txt':
+            outBlob = await convertPdfToTxt(extraction);
+            break;
+          case 'html':
+            outBlob = await convertPdfToHtml(extraction);
+            break;
+          default:
+            throw new Error(`Unsupported target format: ${targetFormat}`);
+        }
+
+        setConvertedResult({
+          blob: outBlob,
+          filename: outName,
+          previewText,
+          previewTable,
+        });
+      }
+
+      // 3. DOCX SOURCE CONVERSIONS
+      else if (sourceFormat === 'docx') {
+        const arrayBuffer = await selectedFile.arrayBuffer();
+
+        if (targetFormat === 'pdf') {
+          const outBlob = await convertDocxToPdf(selectedFile);
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.pdf`,
+            previewText: 'DOCX document converted to PDF.',
+          });
+        } else if (targetFormat === 'html') {
+          const result = await mammoth.convertToHtml({ arrayBuffer });
+          const outBlob = new Blob([result.value], { type: 'text/html' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.html`,
+            previewHtml: result.value,
+          });
+        } else if (targetFormat === 'txt') {
+          const result = await mammoth.extractRawText({ arrayBuffer });
+          const outBlob = new Blob([result.value], { type: 'text/plain' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.txt`,
+            previewText: result.value.substring(0, 800),
+          });
+        } else if (targetFormat === 'md') {
+          const result = await mammoth.extractRawText({ arrayBuffer });
+          const outBlob = new Blob([result.value], { type: 'text/markdown' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.md`,
+            previewText: result.value.substring(0, 800),
+          });
+        }
+      }
+
+      // 4. XLSX / XLS SOURCE CONVERSIONS
+      else if (sourceFormat === 'xlsx') {
+        const arrayBuffer = await selectedFile.arrayBuffer();
+        const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+        const firstSheetName = workbook.SheetNames[0];
+        const sheet = workbook.Sheets[firstSheetName];
+
+        if (targetFormat === 'pdf') {
+          const outBlob = await convertSpreadsheetToPdf(selectedFile);
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.pdf`,
+            previewText: `Workbook sheet "${firstSheetName}" converted to PDF table.`,
+          });
+        } else if (targetFormat === 'csv') {
+          const csvText = XLSX.utils.sheet_to_csv(sheet);
+          const outBlob = new Blob([csvText], { type: 'text/csv' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.csv`,
+            previewText: csvText.substring(0, 800),
+          });
+        } else if (targetFormat === 'json') {
+          const jsonData = XLSX.utils.sheet_to_json(sheet);
+          const jsonText = JSON.stringify(jsonData, null, 2);
+          const outBlob = new Blob([jsonText], { type: 'application/json' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.json`,
+            previewText: jsonText.substring(0, 800),
+          });
+        } else if (targetFormat === 'html') {
+          const htmlText = XLSX.utils.sheet_to_html(sheet);
+          const outBlob = new Blob([htmlText], { type: 'text/html' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.html`,
+            previewHtml: htmlText,
+          });
+        }
+      }
+
+      // 5. CSV SOURCE CONVERSIONS
+      else if (sourceFormat === 'csv') {
+        const text = await selectedFile.text();
+        const workbook = XLSX.read(text, { type: 'string' });
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+
+        if (targetFormat === 'xlsx') {
+          const wbout = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+          const outBlob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.xlsx`,
+            previewText: `CSV converted to Excel workbook (${selectedFile.name}).`,
+          });
+        } else if (targetFormat === 'pdf') {
+          const outBlob = await convertSpreadsheetToPdf(selectedFile);
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.pdf`,
+            previewText: 'CSV data converted to PDF table.',
+          });
+        } else if (targetFormat === 'json') {
+          const jsonData = XLSX.utils.sheet_to_json(sheet);
+          const jsonText = JSON.stringify(jsonData, null, 2);
+          const outBlob = new Blob([jsonText], { type: 'application/json' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.json`,
+            previewText: jsonText.substring(0, 800),
+          });
+        } else if (targetFormat === 'html') {
+          const htmlText = XLSX.utils.sheet_to_html(sheet);
+          const outBlob = new Blob([htmlText], { type: 'text/html' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.html`,
+            previewHtml: htmlText,
+          });
+        }
+      }
+
+      // 6. TEXT / MARKDOWN / HTML CONVERSIONS
+      else if (sourceFormat === 'md' || sourceFormat === 'txt' || sourceFormat === 'html') {
+        const text = await selectedFile.text();
+
+        if (targetFormat === 'pdf') {
+          const outBlob = await convertTextToPdf(text, selectedFile.name);
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.pdf`,
+            previewText: text.substring(0, 800),
+          });
+        } else if (targetFormat === 'html') {
+          const html = sourceFormat === 'md' ? renderMarkdown(text) : `<pre>${text}</pre>`;
+          const outBlob = new Blob([html], { type: 'text/html' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.html`,
+            previewHtml: html,
+          });
+        } else if (targetFormat === 'txt') {
+          const outBlob = new Blob([text], { type: 'text/plain' });
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.txt`,
+            previewText: text.substring(0, 800),
+          });
+        } else if (targetFormat === 'docx') {
+          const extraction = {
+            isScanned: false,
+            totalPages: 1,
+            totalTextLength: text.length,
+            fullText: text,
+            allTables: [],
+            pages: [{
+              pageNumber: 1,
+              width: 595,
+              height: 842,
+              textItems: [],
+              lines: text.split('\n'),
+              tables: [],
+              rawText: text,
+            }],
+          };
+          const outBlob = await convertPdfToDocx(extraction);
+          setConvertedResult({
+            blob: outBlob,
+            filename: `${baseName}.docx`,
+            previewText: text.substring(0, 800),
+          });
+        }
+      }
+    } catch (err: any) {
+      console.error('Conversion failed:', err);
+      setConversionError(err.message || 'Conversion failed. Please verify the source file format.');
+    } finally {
+      setIsConverting(false);
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const downloadText = (content: string, filename: string) => {
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+  const handleDownload = () => {
+    if (!convertedResult) return;
+    const url = URL.createObjectURL(convertedResult.blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename;
+    a.download = convertedResult.filename;
     a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    URL.revokeObjectURL(url);
   };
 
-  // Strict client-side HTML sanitizer powered by DOMPurify
-  // Protects against XSS, script injection, iframe nesting, object/embed vulnerabilities, and dangerous protocol schemes
-  const sanitizeHtml = (dirtyHtml: string): string => {
-    return DOMPurify.sanitize(dirtyHtml, {
-      ALLOWED_TAGS: [
-        'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-        'p', 'a', 'b', 'strong', 'i', 'em', 'del', 's', 'strike',
-        'code', 'pre', 'blockquote',
-        'ul', 'ol', 'li', 'hr', 'br',
-        'table', 'thead', 'tbody', 'tr', 'th', 'td',
-        'img', 'div', 'span'
-      ],
-      ALLOWED_ATTR: [
-        'href', 'src', 'alt', 'title', 'class', 'target', 'rel'
-      ],
-      ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
-      ADD_DATA_URI_TAGS: ['img'],
-      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'button'],
-      FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'onchange', 'onsubmit', 'formaction', 'xlink:href']
+  // Markdown parsing with DOMPurify sanitization
+  const renderMarkdown = (md: string): string => {
+    let html = md
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    // Code blocks
+    html = html.replace(/```([\s\S]*?)```/g, '<pre class="bg-slate-50 p-3 rounded-lg border border-slate-200 font-mono text-xs overflow-x-auto text-slate-800 my-3"><code>$1</code></pre>');
+    // Inline code
+    html = html.replace(/`([^`]+)`/g, '<code class="bg-rose-50 px-1.5 py-0.5 rounded text-[#FD1843] font-mono text-[11px] border border-rose-100">$1</code>');
+    // Headers
+    html = html.replace(/^### (.*$)/gim, '<h3 class="text-sm font-semibold text-slate-900 mt-4 mb-2">$1</h3>');
+    html = html.replace(/^## (.*$)/gim, '<h2 class="text-base font-semibold text-slate-900 mt-5 mb-2.5 pb-1 border-b border-slate-200">$1</h2>');
+    html = html.replace(/^# (.*$)/gim, '<h1 class="text-lg font-bold text-slate-900 mt-6 mb-3 pb-1.5 border-b border-slate-200">$1</h1>');
+    // Bold & Italic
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold text-slate-900">$1</strong>');
+    html = html.replace(/\*([^*]+)\*/g, '<em class="italic text-slate-700">$1</em>');
+    // Bullet lists
+    html = html.replace(/^\s*-\s+(.*$)/gim, '<li class="ml-4 list-disc text-slate-700 my-1">$1</li>');
+    // Paragraphs
+    html = html.replace(/\n\n/g, '</p><p class="my-2.5 text-xs text-slate-700 leading-relaxed">');
+
+    const clean = DOMPurify.sanitize(html, {
+      ALLOWED_TAGS: ['h1', 'h2', 'h3', 'p', 'strong', 'em', 'code', 'pre', 'li', 'ul', 'ol', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'blockquote', 'hr', 'a'],
+      ALLOWED_ATTR: ['href', 'class']
     });
+
+    return clean;
   };
 
-  const wordCount = inputText.trim() ? inputText.trim().split(/\s+/).length : 0;
-  const charCount = inputText.length;
-  const readingTime = Math.max(1, Math.ceil(wordCount / 200));
+  const insertEditorTemplate = (snippet: string) => {
+    setInputText(prev => prev ? `${prev}\n${snippet}` : snippet);
+  };
 
-  const rawOutput = docMode === 'html-to-md' ? parseHtmlToMarkdown(inputText) : parseMarkdownToHtml(inputText);
-  const outputContent = docMode === 'html-to-md' ? rawOutput : sanitizeHtml(rawOutput);
+  const handleExportEditorPdf = async () => {
+    if (!inputText.trim()) return;
+    try {
+      setIsExportingPdf(true);
+      const outBlob = await convertTextToPdf(inputText, 'document.pdf');
+      const url = URL.createObjectURL(outBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'document.pdf';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      console.error('PDF export error:', err);
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  const handleResetConverter = () => {
+    setSelectedFile(null);
+    setSourceFormat(null);
+    setConvertedResult(null);
+    setConversionError(null);
+  };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/60 p-5 rounded-2xl border border-slate-800">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
-          <h2 className="text-xl font-bold text-white flex items-center gap-2.5">
-            <FileCode className="w-5 h-5 text-indigo-400" />
-            Document & Format Converter
-          </h2>
-          <p className="text-xs text-slate-400 mt-1">
-            Convert Markdown, HTML, Word (.docx), and Plain Text with live preview, code highlighting, tables, and formatted PDF compilation.
+          <ToolBackButton onBack={onBack} />
+          <h1 className="text-xl font-semibold text-slate-900 tracking-tight">
+            Document Converter & Editor
+          </h1>
+          <p className="text-xs text-slate-600 mt-0.5">
+            Convert between PDF, Word, Excel, CSV, HTML, and Markdown, or draft documents in the editor.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <label
-            aria-label="Upload document file from disk"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 cursor-pointer transition-all"
+        {/* Mode Selector Tabs */}
+        <div className="inline-flex p-1 bg-white border border-slate-200 rounded-lg text-xs self-start sm:self-auto shadow-sm">
+          <button
+            type="button"
+            onClick={() => setActiveTab('file-converter')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+              activeTab === 'file-converter' ? 'bg-[#FD1843] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
           >
-            <Upload className="w-3.5 h-3.5" />
-            Upload File (.md, .txt, .docx, .html)
-            <input
-              type="file"
-              accept=".md,.txt,.html,.docx"
-              className="hidden"
-              onChange={handleFileUpload}
-            />
-          </label>
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Format Converter</span>
+          </button>
 
           <button
-            onClick={exportToPdf}
-            disabled={isProcessing}
-            aria-label="Export formatted document to PDF"
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/20 cursor-pointer disabled:opacity-50 transition-all"
+            type="button"
+            onClick={() => setActiveTab('editor')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+              activeTab === 'editor' ? 'bg-[#FD1843] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
           >
-            <FileDown className="w-3.5 h-3.5" />
-            {isProcessing ? 'Generating PDF...' : 'Export to PDF'}
+            <FileText className="w-3.5 h-3.5" />
+            <span>Document Editor</span>
           </button>
         </div>
       </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900/40 p-3 rounded-2xl border border-slate-800/80">
-        <div className="flex items-center gap-1.5">
-          {[
-            { id: 'md-to-html' as DocMode, label: 'Markdown → HTML' },
-            { id: 'html-to-md' as DocMode, label: 'HTML → Markdown' },
-          ].map((mode) => (
-            <button
-              key={mode.id}
-              onClick={() => setDocMode(mode.id)}
-              aria-label={`Switch to ${mode.label} conversion mode`}
-              className={`px-3 py-1 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                docMode === mode.id
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
+      {/* TAB 1: FORMAT CONVERTER */}
+      {activeTab === 'file-converter' && (
+        <div className="space-y-6">
+          {!selectedFile ? (
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={handleDrop}
+              className="flex flex-col items-center justify-center p-14 text-center bg-white border border-dashed border-rose-200 rounded-2xl space-y-3 shadow-sm"
             >
-              {mode.label}
-            </button>
-          ))}
-        </div>
+              <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-[#FD1843]">
+                <Upload className="w-6 h-6 text-[#FD1843]" />
+              </div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Choose a document to convert or edit.
+              </h3>
+              <p className="text-xs text-slate-600 max-w-md leading-relaxed">
+                Drag and drop your file here, or browse from your computer. Supports PDF, DOCX, XLSX, CSV, PPTX, HTML, Markdown, and Images.
+              </p>
+              <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#FD1843] hover:bg-[#e00d36] text-white text-xs font-semibold cursor-pointer shadow-sm transition-colors mt-2">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Select Document File</span>
+                <input
+                  type="file"
+                  accept=".pdf,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.md,.html,.htm,.txt,.csv,.jpg,.jpeg,.png,.webp"
+                  className="hidden"
+                  onChange={(e) => e.target.files && e.target.files[0] && handleFileSelect(e.target.files[0])}
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-6 shadow-sm">
+              {/* Selected File Details */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-100 flex items-center justify-center text-[#FD1843]">
+                    <BookOpen className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">{selectedFile.name}</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Detected Format: <span className="uppercase font-semibold text-slate-800">{sourceFormat}</span> ({Math.round(selectedFile.size / 1024)} KB)
+                    </p>
+                  </div>
+                </div>
 
-        <div className="flex items-center gap-3 text-[11px] text-slate-400 font-mono">
-          <span>Words: <strong className="text-slate-200">{wordCount}</strong></span>
-          <span>•</span>
-          <span>Chars: <strong className="text-slate-200">{charCount}</strong></span>
-          <span>•</span>
-          <span className="flex items-center gap-1 text-indigo-300">
-            <BookOpen className="w-3 h-3" /> ~{readingTime} min read
-          </span>
-        </div>
-      </div>
+                <button
+                  type="button"
+                  onClick={handleResetConverter}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs text-slate-700 hover:text-slate-900 transition-colors cursor-pointer self-start sm:self-auto shadow-sm"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Choose Another File</span>
+                </button>
+              </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-slate-900/60 rounded-2xl border border-slate-800 overflow-hidden flex flex-col">
-          <div className="flex items-center justify-between px-4 py-3 bg-slate-950/60 border-b border-slate-800 text-xs text-slate-300 font-semibold">
-            <span>Source Input ({docMode === 'html-to-md' ? 'HTML' : 'Markdown'})</span>
-            <button
-              onClick={() => setInputText('')}
-              aria-label="Clear document text"
-              className="text-[10px] text-slate-400 hover:text-rose-400 transition-all cursor-pointer"
-            >
-              Clear
-            </button>
-          </div>
-          <textarea
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            placeholder="Type or paste document content here..."
-            className="w-full flex-1 min-h-[260px] sm:min-h-[440px] p-4 bg-transparent font-mono text-xs text-slate-200 resize-none focus:outline-none focus:ring-0 leading-relaxed"
-          />
-        </div>
+              {/* Conversion Config */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-medium text-slate-700 block mb-1.5">
+                    Source File Format
+                  </label>
+                  <div className="h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center text-xs text-slate-700 uppercase font-mono font-medium">
+                    {sourceFormat} (Client detected)
+                  </div>
+                </div>
 
-        <div className="bg-slate-900/60 rounded-2xl border border-slate-800 overflow-hidden flex flex-col">
-          <div className="flex items-center justify-between px-4 py-3 bg-slate-950/60 border-b border-slate-800 text-xs text-slate-300 font-semibold">
-            <span className="flex items-center gap-1.5">
-              <Eye className="w-3.5 h-3.5 text-indigo-400" />
-              Live Formatted Output
-            </span>
-            <div className="flex items-center gap-2">
+                <div>
+                  <label className="text-xs font-medium text-slate-700 block mb-1.5">
+                    Target Output Format
+                  </label>
+                  <select
+                    value={targetFormat}
+                    onChange={(e: any) => setTargetFormat(e.target.value)}
+                    className="w-full h-9 px-3 bg-white border border-slate-200 focus:border-[#FD1843] focus:ring-1 focus:ring-[#FD1843]/30 focus:outline-none rounded-lg text-xs text-slate-900"
+                  >
+                    {sourceFormat && (TARGET_FORMAT_MAP[sourceFormat] || []).map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Error Message & OCR Warning */}
+              {conversionError && (
+                <div className="flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{conversionError}</span>
+                </div>
+              )}
+
+              {/* Action Button */}
               <button
-                onClick={() => copyToClipboard(outputContent)}
-                aria-label="Copy formatted output to clipboard"
-                className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800 cursor-pointer"
+                type="button"
+                onClick={executeConversion}
+                disabled={isConverting}
+                className="w-full h-10 rounded-lg bg-[#FD1843] hover:bg-[#e00d36] disabled:opacity-50 text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
               >
-                {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                {copied ? 'Copied' : 'Copy'}
+                <ArrowRight className="w-4 h-4" />
+                <span>{isConverting ? 'Processing Conversion...' : `Convert ${sourceFormat?.toUpperCase()} to ${targetFormat.toUpperCase()}`}</span>
               </button>
+
+              {/* Result & Download Section */}
+              {convertedResult && (
+                <div className="pt-6 border-t border-slate-100 space-y-4 animate-in fade-in duration-200">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
+                    <div className="flex items-center gap-2 text-xs text-emerald-800">
+                      <Check className="w-4 h-4 text-emerald-600" />
+                      <span>Converted successfully: <strong className="text-emerald-950 font-semibold">{convertedResult.filename}</strong></span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleDownload}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Converted File</span>
+                    </button>
+                  </div>
+
+                  {/* Preview of Output */}
+                  {convertedResult.previewText && (
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-medium text-slate-700">Extracted Content Preview</span>
+                      <pre className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 max-h-48 overflow-y-auto whitespace-pre-wrap">
+                        {convertedResult.previewText}
+                      </pre>
+                    </div>
+                  )}
+
+                  {convertedResult.previewTable && (
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-medium text-slate-700 flex items-center gap-1.5">
+                        <Table className="w-3.5 h-3.5 text-[#FD1843]" />
+                        <span>Extracted Table Structure</span>
+                      </span>
+                      <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                        <table className="w-full text-left text-xs text-slate-800">
+                          <tbody>
+                            {convertedResult.previewTable.slice(0, 8).map((row, rIdx) => (
+                              <tr key={rIdx} className={rIdx === 0 ? 'bg-slate-100 font-semibold text-slate-900' : 'border-t border-slate-200'}>
+                                {row.map((cell, cIdx) => (
+                                  <td key={cIdx} className="p-2 border-r border-slate-200 last:border-0">{cell}</td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: DOCUMENT & MARKDOWN EDITOR */}
+      {activeTab === 'editor' && (
+        <div className="space-y-4">
+          {/* Editor Formatting Toolbar */}
+          <div className="flex flex-wrap items-center gap-1.5 p-2 bg-white border border-slate-200 rounded-xl text-xs shadow-sm">
+            <button
+              type="button"
+              onClick={() => insertEditorTemplate('# Headline 1')}
+              className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
+              title="Heading 1"
+            >
+              <Heading1 className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => insertEditorTemplate('## Section Heading')}
+              className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
+              title="Heading 2"
+            >
+              <Heading2 className="w-3.5 h-3.5" />
+            </button>
+
+            <div className="w-[1px] h-4 bg-slate-200 mx-1" />
+
+            <button
+              type="button"
+              onClick={() => insertEditorTemplate('**Bold Text**')}
+              className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
+              title="Bold"
+            >
+              <Bold className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => insertEditorTemplate('*Italic Text*')}
+              className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
+              title="Italic"
+            >
+              <Italic className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => insertEditorTemplate('`inline code`')}
+              className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
+              title="Code snippet"
+            >
+              <Code className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => insertEditorTemplate('- Bullet item\n- Second item')}
+              className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
+              title="Bullet List"
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => insertEditorTemplate('| Column 1 | Column 2 |\n| :--- | :--- |\n| Item A | Data 1 |\n| Item B | Data 2 |')}
+              className="p-1.5 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
+              title="Insert Table"
+            >
+              <Table className="w-3.5 h-3.5" />
+            </button>
+
+            <div className="ml-auto flex items-center gap-2">
               <button
-                onClick={() => downloadText(outputContent, docMode === 'html-to-md' ? 'doc.md' : 'doc.html')}
-                aria-label="Download converted document file"
-                className="flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200 px-2 py-0.5 rounded bg-indigo-950/80 border border-indigo-500/30 cursor-pointer"
+                type="button"
+                onClick={handleExportEditorPdf}
+                disabled={isExportingPdf || !inputText.trim()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FD1843] hover:bg-[#e00d36] disabled:opacity-40 text-white text-xs font-semibold cursor-pointer shadow-sm transition-colors"
               >
-                <Download className="w-3 h-3" />
-                Download
+                <Download className="w-3.5 h-3.5" />
+                <span>Export to PDF</span>
               </button>
             </div>
           </div>
 
-          <div className="flex-1 p-5 min-h-[260px] sm:min-h-[440px] overflow-auto touch-scroll prose prose-invert max-w-none text-xs leading-relaxed text-slate-300">
-            {docMode === 'html-to-md' ? (
-              <pre className="font-mono text-xs text-emerald-400 whitespace-pre-wrap">{outputContent}</pre>
-            ) : (
-              <div dangerouslySetInnerHTML={{ __html: outputContent }} />
-            )}
+          {/* Dual-Pane Editor & Live Preview */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Editor Input */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col space-y-2 shadow-sm">
+              <div className="flex items-center justify-between text-xs text-slate-500 pb-1">
+                <span className="font-semibold text-slate-800">Editor Input (Markdown / Plain Text)</span>
+                <span className="font-mono text-[11px]">{inputText.length} characters</span>
+              </div>
+              <textarea
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder="Type or paste Markdown or plain text here..."
+                rows={18}
+                className="w-full flex-1 bg-slate-50/50 border border-slate-200 focus:border-[#FD1843] focus:ring-1 focus:ring-[#FD1843]/30 focus:outline-none rounded-lg p-3 text-xs font-mono text-slate-900 resize-none leading-relaxed placeholder-slate-400"
+              />
+            </div>
+
+            {/* Sanitized Live Preview */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col space-y-2 shadow-sm">
+              <div className="flex items-center justify-between text-xs text-slate-500 pb-1">
+                <span className="font-semibold text-slate-800">Live Formatted Preview</span>
+                <span className="text-[11px] text-emerald-600 font-mono font-medium">Sanitized (DOMPurify)</span>
+              </div>
+              <div className="w-full flex-1 bg-slate-50/50 border border-slate-200 rounded-lg p-4 text-xs overflow-y-auto max-h-[460px]">
+                {inputText.trim() ? (
+                  <div
+                    dangerouslySetInnerHTML={{ __html: renderMarkdown(inputText) }}
+                    className="prose max-w-none text-xs leading-relaxed text-slate-800"
+                  />
+                ) : (
+                  <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 p-8 space-y-2">
+                    <FileText className="w-8 h-8 text-slate-300" />
+                    <span>Formatted document preview will appear here as you type.</span>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

@@ -1,15 +1,14 @@
 export type ActiveModule =
-  | 'video'
   | 'photo'
+  | 'video'
   | 'pdf'
   | 'document'
-  | 'spreadsheet'
-  | 'utilities';
+  | 'qr';
 
 export interface ModuleInfo {
   id: ActiveModule;
   label: string;
   description: string;
   iconName: string;
-  badge?: string;
+  isPrimary?: boolean;
 }

@@ -2,6 +2,8 @@
 
 A privacy-first, 100% client-side web application built with **React 19**, **Vite**, and **Tailwind CSS**. All operations—video clipping, image manipulation, PDF document generation, format conversions, and data editing—run locally in the browser with zero server uploads.
 
+🔗 **Live Demo**: [https://ragverse.netlify.app/](https://ragverse.netlify.app/)
+
 ---
 
 ## 🛠️ Included Workspace Modules

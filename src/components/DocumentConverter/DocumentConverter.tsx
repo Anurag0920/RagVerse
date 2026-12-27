@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Upload,
   Download,
@@ -14,12 +14,16 @@ import {
   List,
   Heading1,
   Heading2,
-  FileText
+  FileText,
+  Images,
+  Trash2,
+  X,
+  Plus,
+  Loader2
 } from 'lucide-react';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import DOMPurify from 'dompurify';
-import { PDFDocument } from 'pdf-lib';
 import {
   extractPdfContent,
   convertPdfToDocx,
@@ -32,6 +36,14 @@ import {
   convertSpreadsheetToPdf,
   convertTextToPdf
 } from '../../utils/pdfConverter';
+import {
+  type ImageQueueItem,
+  type ImagePdfPageSummary,
+  validateImageFile,
+  generateCombinedPdfFromImages,
+  getFileSignature,
+  formatFileSize
+} from '../../utils/imageToPdf';
 import { ToolBackButton } from '../common/ToolBackButton';
 
 type ConverterTab = 'file-converter' | 'editor';
@@ -116,20 +128,53 @@ export const DocumentConverter: React.FC<DocumentConverterProps> = ({ onBack }) 
   const [convertedResult, setConvertedResult] = useState<{
     blob: Blob;
     filename: string;
+    fileSize?: number;
+    pageCount?: number;
+    pagesSummary?: ImagePdfPageSummary[];
     previewText?: string;
     previewHtml?: string;
     previewTable?: string[][];
   } | null>(null);
 
+  // --- MULTI-IMAGE TO PDF STATE ---
+  const [imageItems, setImageItems] = useState<ImageQueueItem[]>([]);
+  const imageItemsRef = useRef<ImageQueueItem[]>([]);
+  const [isValidatingImages, setIsValidatingImages] = useState<boolean>(false);
+  const [imageProgress, setImageProgress] = useState<{ current: number; total: number } | null>(null);
+  const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
+  const isConvertingRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  const imageIdCounterRef = useRef<number>(0);
+
+  useEffect(() => {
+    imageItemsRef.current = imageItems;
+  }, [imageItems]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      imageItemsRef.current.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+    };
+  }, []);
+
   // --- DOCUMENT / MARKDOWN EDITOR STATE ---
   const [inputText, setInputText] = useState<string>('');
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
 
-  // Detect file extension and assign source format
-  const handleFileSelect = (file: File) => {
+  const isKnownNonImageDoc = (file: File): boolean => {
+    const lower = file.name.toLowerCase();
+    return !file.type.startsWith('image/') && /\.(pdf|docx?|xlsx?|pptx?|md|html?|csv|txt)$/.test(lower);
+  };
+
+  // Detect single non-image document extension and assign source format
+  const handleSingleDocumentSelect = (file: File) => {
     setSelectedFile(file);
     setConversionError(null);
     setConvertedResult(null);
+    setDuplicateNotice(null);
 
     const name = file.name.toLowerCase();
     let fmt: SourceFormat = 'pdf';
@@ -137,13 +182,11 @@ export const DocumentConverter: React.FC<DocumentConverterProps> = ({ onBack }) 
     if (name.endsWith('.pdf')) fmt = 'pdf';
     else if (name.endsWith('.docx')) fmt = 'docx';
     else if (name.endsWith('.doc')) {
-      // Legacy binary DOC
       setConversionError('Legacy binary .doc format requires conversion to modern .docx. Please re-save as .docx or use a plain text format.');
       fmt = 'docx';
     }
     else if (name.endsWith('.xlsx')) fmt = 'xlsx';
     else if (name.endsWith('.xls')) {
-      // Legacy XLS can be read by SheetJS
       fmt = 'xlsx';
     }
     else if (name.endsWith('.pptx') || name.endsWith('.ppt')) fmt = 'pptx';
@@ -151,53 +194,214 @@ export const DocumentConverter: React.FC<DocumentConverterProps> = ({ onBack }) 
     else if (name.endsWith('.html') || name.endsWith('.htm')) fmt = 'html';
     else if (name.endsWith('.csv')) fmt = 'csv';
     else if (name.endsWith('.txt')) fmt = 'txt';
-    else if (name.match(/\.(png|jpe?g|webp|bmp)$/)) fmt = 'image';
 
     setSourceFormat(fmt);
 
-    // Default target format for this source
     const options = TARGET_FORMAT_MAP[fmt] || [];
     if (options.length > 0) {
       setTargetFormat(options[0].id);
     }
   };
 
+  // Handle single document OR 1+ images (including multi-select / drag & drop)
+  const handleFilesSelect = async (fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+
+    // Preserve single-document conversion workflow for non-image documents when not in image queue
+    if (imageItemsRef.current.length === 0 && incoming.length === 1 && isKnownNonImageDoc(incoming[0])) {
+      handleSingleDocumentSelect(incoming[0]);
+      return;
+    }
+
+    // Reject multi-file non-image selections with helpful guidance
+    if (imageItemsRef.current.length === 0 && incoming.length > 1 && incoming.every(isKnownNonImageDoc)) {
+      setConversionError(
+        'Multi-file selection is supported for combining images (PNG, JPEG, WebP) into one PDF. Please select a single file for PDF, Word, Excel, or text document conversions.'
+      );
+      return;
+    }
+
+    // Enter / append to Images to PDF workflow
+    setSelectedFile(null);
+    setSourceFormat(null);
+    setConvertedResult(null);
+    setConversionError(null);
+    setDuplicateNotice(null);
+
+    const existingSignatures = new Set(imageItemsRef.current.map((item) => item.signature));
+    const batchSignatures = new Set<string>();
+    const uniqueFiles: File[] = [];
+    const skippedDuplicates: string[] = [];
+
+    for (const file of incoming) {
+      const sig = getFileSignature(file);
+      if (existingSignatures.has(sig) || batchSignatures.has(sig)) {
+        skippedDuplicates.push(file.name);
+        continue;
+      }
+      batchSignatures.add(sig);
+      uniqueFiles.push(file);
+    }
+
+    if (skippedDuplicates.length > 0) {
+      setDuplicateNotice(`Skipped duplicate file(s) already in your selection: ${skippedDuplicates.join(', ')}`);
+    }
+
+    if (uniqueFiles.length === 0) return;
+
+    setIsValidatingImages(true);
+    try {
+      const validatedBatch: ImageQueueItem[] = [];
+      for (const file of uniqueFiles) {
+        const nextId = `img-${++imageIdCounterRef.current}`;
+        const validated = await validateImageFile(file, nextId);
+        if (!isMountedRef.current) {
+          if (validated.previewUrl) URL.revokeObjectURL(validated.previewUrl);
+          validatedBatch.forEach((item) => {
+            if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+          });
+          return;
+        }
+        validatedBatch.push(validated);
+      }
+
+      setImageItems((prev) => {
+        const currentSigs = new Set(prev.map((item) => item.signature));
+        const dedupedToAdd: ImageQueueItem[] = [];
+        for (const item of validatedBatch) {
+          if (currentSigs.has(item.signature)) {
+            if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+          } else {
+            currentSigs.add(item.signature);
+            dedupedToAdd.push(item);
+          }
+        }
+        return [...prev, ...dedupedToAdd];
+      });
+    } finally {
+      if (isMountedRef.current) {
+        setIsValidatingImages(false);
+      }
+    }
+  };
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFileSelect(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void handleFilesSelect(e.dataTransfer.files);
     }
   };
 
-  // Convert Image to PDF
-  const convertImageToPdf = async (file: File): Promise<Blob> => {
-    const pdfDoc = await PDFDocument.create();
-    const arrayBuffer = await file.arrayBuffer();
-    let embeddedImg;
-
-    if (file.type === 'image/jpeg' || file.name.toLowerCase().endsWith('.jpg') || file.name.toLowerCase().endsWith('.jpeg')) {
-      embeddedImg = await pdfDoc.embedJpg(arrayBuffer);
-    } else {
-      // PNG fallback
-      embeddedImg = await pdfDoc.embedPng(arrayBuffer);
-    }
-
-    const { width, height } = embeddedImg.scale(1);
-    const page = pdfDoc.addPage([width, height]);
-    page.drawImage(embeddedImg, {
-      x: 0,
-      y: 0,
-      width,
-      height,
+  const handleRemoveImage = (id: string) => {
+    setImageItems((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target?.previewUrl) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      const next = prev.filter((item) => item.id !== id);
+      imageItemsRef.current = next;
+      if (next.length === 0) {
+        setConversionError(null);
+        setDuplicateNotice(null);
+      }
+      return next;
     });
-
-    const pdfBytes = await pdfDoc.save();
-    return new Blob([pdfBytes as any], { type: 'application/pdf' });
+    setConvertedResult(null);
   };
 
-  // Execute conversion
+  const handleRemoveInvalidImages = () => {
+    setImageItems((prev) => {
+      prev.forEach((item) => {
+        if (!item.valid && item.previewUrl) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      });
+      const next = prev.filter((item) => item.valid);
+      imageItemsRef.current = next;
+      return next;
+    });
+    setConversionError(null);
+    setConvertedResult(null);
+  };
+
+  const handleClearAllImages = () => {
+    imageItemsRef.current.forEach((item) => {
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    });
+    imageItemsRef.current = [];
+    setImageItems([]);
+    setConvertedResult(null);
+    setConversionError(null);
+    setDuplicateNotice(null);
+    setImageProgress(null);
+  };
+
+  const executeImagesToPdfConversion = async () => {
+    if (isConvertingRef.current || isValidatingImages) return;
+
+    const currentItems = imageItemsRef.current;
+    const invalidItems = currentItems.filter((item) => !item.valid);
+    if (invalidItems.length > 0) {
+      setConversionError(
+        `Please remove or replace invalid file(s) before converting: ${invalidItems.map((i) => i.name).join(', ')}.`
+      );
+      return;
+    }
+
+    const validItems = currentItems.filter((item) => item.valid);
+    if (validItems.length === 0) {
+      setConversionError('Please select at least one valid PNG, JPEG, or WebP image.');
+      return;
+    }
+
+    isConvertingRef.current = true;
+    setIsConverting(true);
+    setConversionError(null);
+    setConvertedResult(null);
+    setImageProgress({ current: 0, total: validItems.length });
+
+    try {
+      const result = await generateCombinedPdfFromImages(validItems, (current, total) => {
+        if (isMountedRef.current) {
+          setImageProgress({ current, total });
+        }
+      });
+
+      if (!isMountedRef.current) return;
+
+      const outputFilename =
+        validItems.length === 1
+          ? `${validItems[0].name.replace(/\.[^/.]+$/, '') || 'image'}.pdf`
+          : 'ragverse-images-combined.pdf';
+
+      setConvertedResult({
+        blob: result.blob,
+        filename: outputFilename,
+        fileSize: result.blob.size,
+        pageCount: result.pageCount,
+        pagesSummary: result.pagesSummary
+      });
+    } catch (err: any) {
+      console.error('Images to PDF conversion failed:', err);
+      if (isMountedRef.current) {
+        setConversionError(
+          err?.message || 'Failed to generate combined PDF. Please check your selected images and try again.'
+        );
+      }
+    } finally {
+      isConvertingRef.current = false;
+      if (isMountedRef.current) {
+        setIsConverting(false);
+        setImageProgress(null);
+      }
+    }
+  };
+
+  // Execute conversion for single non-image document
   const executeConversion = async () => {
-    if (!selectedFile || !sourceFormat) return;
+    if (!selectedFile || !sourceFormat || isConvertingRef.current) return;
+    isConvertingRef.current = true;
     setIsConverting(true);
     setConversionError(null);
     setConvertedResult(null);
@@ -205,19 +409,7 @@ export const DocumentConverter: React.FC<DocumentConverterProps> = ({ onBack }) 
     try {
       const baseName = selectedFile.name.replace(/\.[^/.]+$/, '');
 
-      // 1. IMAGE TO PDF
-      if (sourceFormat === 'image') {
-        const outBlob = await convertImageToPdf(selectedFile);
-        setConvertedResult({
-          blob: outBlob,
-          filename: `${baseName}.pdf`,
-          previewText: `Image converted to single-page PDF document (${selectedFile.name}).`,
-        });
-        setIsConverting(false);
-        return;
-      }
-
-      // 2. PDF SOURCE CONVERSIONS
+      // 1. PDF SOURCE CONVERSIONS
       if (sourceFormat === 'pdf') {
         const extraction = await extractPdfContent(selectedFile);
 
@@ -441,6 +633,7 @@ export const DocumentConverter: React.FC<DocumentConverterProps> = ({ onBack }) 
       console.error('Conversion failed:', err);
       setConversionError(err.message || 'Conversion failed. Please verify the source file format.');
     } finally {
+      isConvertingRef.current = false;
       setIsConverting(false);
     }
   };
@@ -509,11 +702,16 @@ export const DocumentConverter: React.FC<DocumentConverterProps> = ({ onBack }) 
   };
 
   const handleResetConverter = () => {
+    handleClearAllImages();
     setSelectedFile(null);
     setSourceFormat(null);
     setConvertedResult(null);
     setConversionError(null);
   };
+
+  const validImageItems = imageItems.filter((item) => item.valid);
+  const invalidImageItems = imageItems.filter((item) => !item.valid);
+  const totalValidImageSize = validImageItems.reduce((sum, item) => sum + item.size, 0);
 
   return (
     <div className="space-y-6">
@@ -525,7 +723,7 @@ export const DocumentConverter: React.FC<DocumentConverterProps> = ({ onBack }) 
             Document Converter & Editor
           </h1>
           <p className="text-xs text-slate-600 mt-0.5">
-            Convert between PDF, Word, Excel, CSV, HTML, and Markdown, or draft documents in the editor.
+            Convert between PDF, Word, Excel, CSV, HTML, Markdown, and combine multiple images into one PDF.
           </p>
         </div>
 
@@ -558,31 +756,330 @@ export const DocumentConverter: React.FC<DocumentConverterProps> = ({ onBack }) 
       {/* TAB 1: FORMAT CONVERTER */}
       {activeTab === 'file-converter' && (
         <div className="space-y-6">
-          {!selectedFile ? (
+          {imageItems.length > 0 ? (
             <div
               onDragOver={(e) => e.preventDefault()}
               onDrop={handleDrop}
-              className="flex flex-col items-center justify-center p-14 text-center bg-white border border-dashed border-rose-200 rounded-2xl space-y-3 shadow-sm"
+              className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-sm"
             >
-              <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-[#FD1843]">
-                <Upload className="w-6 h-6 text-[#FD1843]" />
+              {/* Multi-Image Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-100 flex items-center justify-center text-[#FD1843] shrink-0">
+                    <Images className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Images to PDF ({imageItems.length} {imageItems.length === 1 ? 'image' : 'images'})
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {validImageItems.length} valid ({formatFileSize(totalValidImageSize)}) • Combined into 1 PDF (1 image per page, order preserved)
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 hover:text-slate-900 transition-colors cursor-pointer shadow-sm">
+                    <Plus className="w-3.5 h-3.5 text-[#FD1843]" />
+                    <span>Add More Images</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      disabled={isConverting || isValidatingImages}
+                      onChange={(e) => {
+                        if (e.target.files && e.target.files.length > 0) {
+                          void handleFilesSelect(e.target.files);
+                        }
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleClearAllImages}
+                    disabled={isConverting}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-xs font-medium text-slate-700 transition-colors cursor-pointer shadow-sm disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear All</span>
+                  </button>
+                </div>
               </div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                Choose a document to convert or edit.
-              </h3>
-              <p className="text-xs text-slate-600 max-w-md leading-relaxed">
-                Drag and drop your file here, or browse from your computer. Supports PDF, DOCX, XLSX, CSV, PPTX, HTML, Markdown, and Images.
-              </p>
-              <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#FD1843] hover:bg-[#e00d36] text-white text-xs font-semibold cursor-pointer shadow-sm transition-colors mt-2">
-                <Upload className="w-3.5 h-3.5" />
-                <span>Select Document File</span>
-                <input
-                  type="file"
-                  accept=".pdf,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.md,.html,.htm,.txt,.csv,.jpg,.jpeg,.png,.webp"
-                  className="hidden"
-                  onChange={(e) => e.target.files && e.target.files[0] && handleFileSelect(e.target.files[0])}
-                />
-              </label>
+
+              {/* Existing Source / Target Format Context */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-medium text-slate-700 block mb-1.5">
+                    Source File Format
+                  </label>
+                  <div className="h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center text-xs text-slate-700 uppercase font-mono font-medium">
+                    IMAGE (Client detected)
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-medium text-slate-700 block mb-1.5">
+                    Target Output Format
+                  </label>
+                  <select
+                    value="pdf"
+                    disabled
+                    aria-label="Target Output Format"
+                    className="w-full h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs text-slate-900"
+                  >
+                    {TARGET_FORMAT_MAP.image.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Duplicate Skipped Notice */}
+              {duplicateNotice && (
+                <div className="flex items-center justify-between gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+                    <span>{duplicateNotice}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDuplicateNotice(null)}
+                    aria-label="Dismiss duplicate notice"
+                    className="p-0.5 rounded hover:bg-amber-100 text-amber-700 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Validation Error Summary for Invalid Images */}
+              {invalidImageItems.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-semibold text-rose-800">
+                      <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                      <span>
+                        {invalidImageItems.length} invalid {invalidImageItems.length === 1 ? 'file' : 'files'} found — remove or replace before converting:
+                      </span>
+                    </div>
+                    {validImageItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveInvalidImages}
+                        disabled={isConverting}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-rose-200 hover:bg-rose-100 text-rose-700 font-medium cursor-pointer self-start sm:self-auto"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove Invalid Files</span>
+                      </button>
+                    )}
+                  </div>
+                  <ul className="list-disc pl-5 space-y-0.5 text-[11px] text-rose-700">
+                    {invalidImageItems.map((item) => (
+                      <li key={item.id}>{item.error || `${item.name}: Unsupported or corrupted image.`}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Conversion Runtime Error */}
+              {conversionError && (
+                <div className="flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{conversionError}</span>
+                </div>
+              )}
+
+              {/* Image List & Thumbnails */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[420px] overflow-y-auto pr-1">
+                {imageItems.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    data-testid="selected-image-card"
+                    className={`flex items-center gap-3 p-2.5 rounded-xl border transition-colors ${
+                      item.valid
+                        ? 'bg-slate-50/70 border-slate-200 hover:border-slate-300'
+                        : 'bg-rose-50/70 border-rose-300'
+                    }`}
+                  >
+                    {/* Thumbnail or Error Icon */}
+                    <div className="relative w-14 h-14 rounded-lg border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center">
+                      {item.valid && item.previewUrl ? (
+                        <img
+                          src={item.previewUrl}
+                          alt={item.name}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-contain bg-slate-100"
+                        />
+                      ) : (
+                        <AlertCircle className="w-5 h-5 text-rose-500" />
+                      )}
+                      <span className="absolute top-0.5 left-0.5 px-1 py-0.2 rounded bg-slate-900/75 text-white font-mono text-[10px] leading-tight">
+                        #{idx + 1}
+                      </span>
+                    </div>
+
+                    {/* Metadata */}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-slate-900 truncate" title={item.name}>
+                        {item.name}
+                      </p>
+                      {item.valid ? (
+                        <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                          {item.width} × {item.height} • {formatFileSize(item.size)} • {item.format?.toUpperCase()}
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-rose-600 mt-0.5 line-clamp-2" title={item.error}>
+                          {item.error || 'Unsupported or corrupted file'}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Remove Button */}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveImage(item.id)}
+                      disabled={isConverting}
+                      aria-label={`Remove ${item.name}`}
+                      title={`Remove ${item.name}`}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Validation Loading Indicator */}
+              {isValidatingImages && (
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#FD1843]" />
+                  <span>Validating selected images...</span>
+                </div>
+              )}
+
+              {/* Convert Action Button */}
+              <button
+                type="button"
+                onClick={() => void executeImagesToPdfConversion()}
+                disabled={
+                  isConverting ||
+                  isValidatingImages ||
+                  validImageItems.length === 0 ||
+                  invalidImageItems.length > 0
+                }
+                className="w-full h-10 rounded-lg bg-[#FD1843] hover:bg-[#e00d36] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
+              >
+                {isConverting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>
+                      {imageProgress
+                        ? `Converting image ${imageProgress.current} of ${imageProgress.total} to PDF...`
+                        : 'Generating PDF...'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <ArrowRight className="w-4 h-4" />
+                    <span>
+                      {validImageItems.length === 1
+                        ? 'Convert to PDF (1 Page)'
+                        : `Convert to PDF (${validImageItems.length} Images → 1 PDF)`}
+                    </span>
+                  </>
+                )}
+              </button>
+
+              {/* Result & Download Section */}
+              {convertedResult && (
+                <div className="pt-5 border-t border-slate-100 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
+                    <div className="flex items-center gap-2 text-xs text-emerald-800">
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>
+                        PDF ready: <strong className="text-emerald-950 font-semibold">{convertedResult.filename}</strong>{' '}
+                        ({convertedResult.pageCount} {convertedResult.pageCount === 1 ? 'page' : 'pages'}
+                        {convertedResult.fileSize ? ` • ${formatFileSize(convertedResult.fileSize)}` : ''})
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleDownload}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer shrink-0"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download PDF</span>
+                    </button>
+                  </div>
+
+                  {convertedResult.pagesSummary && convertedResult.pagesSummary.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-medium text-slate-700">Combined PDF Page Layout</span>
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg divide-y divide-slate-200/70 max-h-44 overflow-y-auto text-xs">
+                        {convertedResult.pagesSummary.map((p) => (
+                          <div key={p.pageNumber} className="px-3 py-2 flex items-center justify-between gap-3">
+                            <span className="text-slate-800 font-medium truncate">
+                              Page {p.pageNumber}: {p.fileName}
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-500 shrink-0">
+                              {p.imageWidth}×{p.imageHeight}px → {p.pageWidth}×{p.pageHeight}pt ({p.pageWidth > p.pageHeight ? 'Landscape' : 'Portrait'})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : !selectedFile ? (
+            <div className="space-y-4">
+              {conversionError && (
+                <div className="flex items-start gap-2.5 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{conversionError}</span>
+                </div>
+              )}
+
+              <div
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={handleDrop}
+                className="flex flex-col items-center justify-center p-14 text-center bg-white border border-dashed border-rose-200 rounded-2xl space-y-3 shadow-sm"
+              >
+                <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-[#FD1843]">
+                  <Upload className="w-6 h-6 text-[#FD1843]" />
+                </div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Choose a document or multiple images to convert.
+                </h3>
+                <p className="text-xs text-slate-600 max-w-md leading-relaxed">
+                  Drag and drop files here, or browse from your computer. Supports PDF, DOCX, XLSX, CSV, PPTX, HTML, Markdown, or multiple images (PNG, JPEG, WebP) into one PDF.
+                </p>
+                <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#FD1843] hover:bg-[#e00d36] text-white text-xs font-semibold cursor-pointer shadow-sm transition-colors mt-2">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Select Document or Images</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept=".pdf,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.md,.html,.htm,.txt,.csv,.jpg,.jpeg,.png,.webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files.length > 0) {
+                        void handleFilesSelect(e.target.files);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
             </div>
           ) : (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-6 shadow-sm">

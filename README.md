@@ -1,6 +1,6 @@
-# RagVerse — All-in-One Creative & Utility Suite
+# RagVerse — All-in-One Creative & Document Suite
 
-A privacy-first, 100% client-side web application built with **React 19**, **Vite**, and **Tailwind CSS**. All operations—video clipping, image manipulation, PDF document generation, format conversions, and data editing—run locally in the browser with zero server uploads.
+A privacy-first, 100% client-side web application built with **React 19**, **Vite**, and **Tailwind CSS**. All operations—photo editing, video clipping, PDF inspection and editing, document conversions, multi-image to PDF bundling, and QR code generation—run locally in your browser with zero server uploads.
 
 🔗 **Live Demo**: [https://ragverse.netlify.app/](https://ragverse.netlify.app/)
 
@@ -8,58 +8,30 @@ A privacy-first, 100% client-side web application built with **React 19**, **Vit
 
 ## 🛠️ Included Workspace Modules
 
-1. **🎬 Video Studio & Trimmer**
-   - Interactive timeline scrubber with sub-second precision.
-   - Start/End Cut trimming with loop preview.
-   - Playback speed multiplier (0.5x – 2x) & volume booster.
-   - Aspect ratio framing presets: `16:9` (YouTube), `9:16` (Shorts / Reels / TikTok), `1:1` (Square).
-   - Real-time CSS and Canvas color filters: B&W, Sepia, Cyberpunk, Vintage, Invert.
-   - High-resolution frame snapshot capture (PNG).
-   - Client-side video rendering & WebM export.
-   - One-click interactive demo animation generator.
+1. **🖼️ Photo Editor** (`/app?tool=photo`)
+   - Interactive crop overlay with responsive drag/resize, aspect ratios (`Freeform`, `1:1`, `4:3`, `16:9`, `Circle`), rotate, and flip controls.
+   - Custom width and height resizing with aspect-ratio lock.
+   - Practical photo filter presets: `Original`, `Natural`, `Warm`, `Cool`, `Vintage`, `Black & White`, `Soft`, `Vivid`, `Portrait`, and `Matte`.
+   - Brightness, contrast, and saturation adjustments with high-resolution PNG, JPEG, and WebP export.
 
-2. **🖼️ Photo Studio & Graphic Editor**
-   - Canvas-accelerated graphic manipulation.
-   - Rotate (90° CW, 90° CCW) & Flip (Horizontal, Vertical).
-   - Fine color sliders: Brightness, Contrast, Saturation, Hue shift, and Blur.
-   - Color presets: Vivid, Monochrome, Vintage, Cyberpunk, Warm Glow, Invert.
-   - Custom typography & watermark overlay with position selector (Top, Center, Bottom).
-   - Emoji & sticker badges.
-   - Dimension resizing with aspect ratio lock.
-   - Export to PNG (lossless), JPEG, or WebP with quality slider.
-   - One-click sample artwork loader.
+2. **🎬 Video Editor** (`/app?tool=video`)
+   - Interactive timeline scrubber with Start/End trim controls.
+   - Aspect-ratio framing presets: `16:9` (Landscape), `9:16` (Reels / Shorts), `1:1` (Square), and `4:5` (Portrait).
+   - Playback speed multiplier, rotation, mute control, and local clip export.
 
-3. **📄 PDF Power Tools** (Powered by `pdf-lib`)
-   - **Merge PDFs**: Combine multiple documents with custom reordering.
-   - **Split PDF**: Extract specific page ranges (e.g. `1-2, 4`).
-   - **Rotate Pages**: Rotate orientation by +90°, +180°, or +270°.
-   - **Watermark Stamp**: Stamp diagonal semi-transparent security stamps across all pages.
-   - **Images to PDF**: Bundle PNG/JPEG images into formatted PDF documents.
-   - Instant in-browser demo PDF generator for testing.
+3. **📄 PDF Editor** (`/app?tool=pdf`, powered by `pdf-lib`)
+   - In-app document preview with page thumbnails, page navigation, and zoom controls before downloading.
+   - Organize pages: select, reorder, rotate, remove pages, merge multiple PDFs, and split/extract page ranges.
+   - Annotations & signing: add text annotations, diagonal watermarks, page numbers, and electronic signatures with live placement preview.
 
-4. **📝 Document & Format Converter**
-   - Bi-directional Markdown ↔ HTML conversion.
-   - Word (.docx) text, heading, and list extraction via `mammoth`.
-   - Direct Text / Markdown to PDF compilation via `pdf-lib`.
-   - Live side-by-side formatted preview.
-   - Real-time text analytics: word count, character count, estimated reading duration.
+4. **📝 Document Converter & Editor** (`/app?tool=document`)
+   - **Format Converter**: Convert between PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), CSV, HTML, Markdown, and plain text locally in the browser.
+   - **Images to PDF**: Select or drag-and-drop one or multiple images (PNG, JPEG, WebP) with thumbnail previews, magic-byte validation, duplicate guards, individual/clear-all removal, and combined single-PDF export (`1` image per auto-oriented A4 page, aspect ratio preserved).
+   - **Document Editor**: Markdown / plain-text editor with DOMPurify-sanitized live preview and direct PDF export.
 
-5. **📊 Spreadsheet Studio & Converter** (Powered by `xlsx` & `papaparse`)
-   - Bi-directional conversion between CSV, Excel (.xlsx), JSON, and Markdown tables.
-   - Interactive tabular grid with in-place cell editing.
-   - Add new rows and delete existing records.
-   - Multi-column search filter and sorting.
-   - One-click sample enterprise sales dataset loader.
-
-6. **🧰 Quick Utilities (featuring JSON Studio)**
-   - **JSON Formatter & Validator**: Prettify (2 or 4 spaces), Minify, syntax validation with line error feedback.
-   - **Base64 Tool**: Text & binary string encoder/decoder.
-   - **QR Code Generator**: Custom QR generation with color & background options (downloadable PNG).
-   - **URL Parser**: Protocol, host, path, and query parameter inspector.
-   - **Hash & Checksum Studio**: Real-time Web Crypto generation (SHA-256, SHA-1, SHA-512).
-   - **Color Studio**: HEX color picker, contrast compliance checking.
-   - **UUID Generator**: Cryptographically secure UUID v4 generation.
-   - **Timestamp Converter**: Unix epoch ↔ local / UTC conversion.
+5. **📱 QR Generator** (`/app?tool=qr`)
+   - Generate customizable QR codes for website URLs, plain text, Wi-Fi networks, vCard contact cards, and image URLs.
+   - Downloadable PNG / SVG output with customization options.
 
 ---
 
@@ -79,3 +51,7 @@ npm run build
 ```bash
 npm run preview
 ```
+
+---
+
+Designed & created by Anurag Chaudhary, with love 💙
